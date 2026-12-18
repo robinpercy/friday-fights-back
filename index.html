@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>Friday Fights Back</title>
-<meta name="claude:search" content="A cartoon shooting gallery game set on a Monday-to-Friday work calendar. Click to shoot bullet holes in the week and cancel meetings for points, while the Friday column sprouts stick-figure legs, jumps out of the page and runs, dodges and backflips to avoid being hit. Friday has a bullseye on its belly for big damage. Comic POW bursts, cartoon blood splatter, speech bubbles and a score screen.">
+<meta name="claude:search" content="A cartoon shooting gallery game set on a Monday-to-Friday work calendar. Click to shoot bullet holes in the week and cancel meetings for points, while the Friday column sprouts stick-figure legs, jumps out of the page and runs, dodges and backflips to avoid being hit. Friday has a bullseye on its forehead for big damage. Comic POW bursts, cartoon blood splatter, speech bubbles and a score screen.">
 
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#e6eaf0;touch-action:none;user-select:none;-webkit-user-select:none}
@@ -89,7 +89,7 @@ const MISS_LINES = ["Missed!", "Too slow!", "Whiff!", "Nice try, Tuesday!", "Was
 const DODGE_LINES = ["Bullet time! 😎", "Dodged it!", "Too flexy for you!", "Yoga pays off!", "Limbo champion!"];
 const HIT_LINES = ["OW!", "My 3 o'clock!", "Not the long lunch!", "HR will hear about this!", "That was my coffee break!", "Ouch! Rude!", "I felt that in my weekend!"];
 const LOW_LINES = ["I have plans!", "Think of the weekend!", "Mercy! 🏳️", "I'll be a Thursday, I promise!", "Okay okay, I surrender! (not really)"];
-const BULL_LINES = ["RIGHT IN THE SPLEEN!", "Not the bullseye!!", "Critical hit?! RUDE!", "I needed that organ!", "That's going on my timesheet!"];
+const BULL_LINES = ["RIGHT IN THE FOREHEAD!", "My agenda! My whole agenda!", "Critical hit?! RUDE!", "I can see Saturday…", "That's going on my timesheet!"];
 const RELOAD_LINES = ["Reloading? 😏", "Out of ammo? Awkward.", "*dances menacingly*", "Take your time! 💃", "Click click! 🤭"];
 const DASH_LINES = ["Wheee!", "Parkour!", "Nope! ✈️", "Backflip!", "Can't corner me!"];
 
@@ -172,7 +172,7 @@ let state = 'title', stateT = 0, fridayGone = false;
 let holes = [], parts = [], pows = [], pops = [], stains = [];
 let bulls = 0, hitStop = 0;
 const BLOOD = '#e0102f', BLOOD_DARK = '#8e0a1c';
-// Hit zones on Friday's belly bullseye (fraction of target radius). Anything else on the body is BODY.
+// Hit zones on Friday's forehead bullseye (fraction of target radius). Anything else on the body is BODY.
 const ZONES = [
   { max: 0.35, dmg: 8, pts: 500, label: 'BULLSEYE!' },
   { max: 0.65, dmg: 5, pts: 250, label: 'NICE SHOT!' },
@@ -278,7 +278,7 @@ function fire() {
 }
 function targetGeom(f) {
   const hh = f.h * f.hf, bh = f.h - hh;
-  return { y: -f.h / 2 + hh + bh * 0.79, r: Math.min(f.w * 0.3, bh * 0.19) };
+  return { y: -f.h / 2 + hh + bh * 0.16, r: Math.min(f.w * 0.3, bh * 0.14) };
 }
 function hitFriday(h) {
   const f = F;
@@ -719,7 +719,7 @@ function drawFace(f) {
   const w = f.w, h = f.h, hh = h * f.hf, bh = h - hh, top = -h / 2 + hh;
   const er = Math.min(w * 0.13, bh * 0.11) * Math.max(0, easeOutBack(f.face));
   if (er <= 0.5) return;
-  const ey = top + bh * 0.25, ex = w * 0.21;
+  const ey = top + bh * 0.5, ex = w * 0.21;
   let lx = mx - f.x, ly = my - f.y; const ld = Math.hypot(lx, ly) || 1; lx /= ld; ly /= ld;
   const c = Math.cos(-f.rot), s = Math.sin(-f.rot); [lx, ly] = [lx * c - ly * s, lx * s + ly * c];
   const lw = Math.max(1.5, er * 0.2);
@@ -1026,7 +1026,7 @@ function drawTitle() {
   ctx.fillStyle = '#5b6375'; ctx.font = `500 ${Math.max(12, 15 * S)}px ${FONT}`;
   wrapText('Cancel meetings for points. But Friday… Friday has other plans.', W / 2, y + 132 * S, w - 50 * S, 20 * S, 2);
   ctx.fillStyle = '#e2381b'; ctx.font = `700 ${Math.max(12, 15 * S)}px ${FONT}`;
-  wrapText("🎯 Hit the bullseye on Friday's belly for massive damage.", W / 2, y + 182 * S, w - 50 * S, 20 * S, 2);
+  wrapText("🎯 Hit the bullseye on Friday's forehead for massive damage.", W / 2, y + 182 * S, w - 50 * S, 20 * S, 2);
   ctx.globalAlpha = 0.55 + 0.45 * Math.sin(performance.now() / 250);
   ctx.fillStyle = '#e2381b'; ctx.font = `800 ${Math.max(14, 19 * S)}px ${FONT}`;
   ctx.fillText('🔫  Click to start', W / 2, y + h - 34 * S);
