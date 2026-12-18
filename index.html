@@ -1,0 +1,1118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Friday Fights Back</title>
+<meta name="claude:search" content="A cartoon shooting gallery game set on a Monday-to-Friday work calendar. Click to shoot bullet holes in the week and cancel meetings for points, while the Friday column sprouts stick-figure legs, jumps out of the page and runs, dodges and backflips to avoid being hit. Friday has a bullseye on its belly for big damage. Comic POW bursts, cartoon blood splatter, speech bubbles and a score screen.">
+
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#e6eaf0;touch-action:none;user-select:none;-webkit-user-select:none}
+  canvas{display:block;cursor:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+/* ============================================================
+   FRIDAY FIGHTS BACK — shoot holes in your week.
+   Single-file canvas game. No dependencies.
+   ============================================================ */
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const FONT = 'system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
+const COMIC = '"Impact","Arial Black","Haettenschweiler",sans-serif';
+
+/* ---------- helpers ---------- */
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[Math.random() * a.length | 0];
+const easeInOut = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+function easeOutBack(t) { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); }
+function easeOutBounce(x) {
+  const n1 = 7.5625, d1 = 2.75;
+  if (x < 1 / d1) return n1 * x * x;
+  if (x < 2 / d1) return n1 * (x -= 1.5 / d1) * x + .75;
+  if (x < 2.5 / d1) return n1 * (x -= 2.25 / d1) * x + .9375;
+  return n1 * (x -= 2.625 / d1) * x + .984375;
+}
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
+}
+function rr(x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function wrapText(text, x, y, maxW, lh, maxLines) {
+  const words = text.split(' ');
+  let line = '', n = 0;
+  for (let i = 0; i < words.length; i++) {
+    const test = line ? line + ' ' + words[i] : words[i];
+    if (ctx.measureText(test).width > maxW && line) {
+      ctx.fillText(line, x, y + n * lh); n++; line = words[i];
+      if (n >= maxLines) return n;
+    } else line = test;
+  }
+  if (line && n < maxLines) { ctx.fillText(line, x, y + n * lh); n++; }
+  return n;
+}
+
+/* ---------- the week ---------- */
+const DAYS = [
+  { n: 'MON', c: '#4f7cff', ev: [[9, 10, 'Weekly kickoff (mandatory fun)'], [11, 11.5, '1:1 that gets rescheduled'], [13, 15, 'Quarterly planning for the quarterly plan'], [16, 17, 'Inbox zero attempt #47']] },
+  { n: 'TUE', c: '#22b07d', ev: [[9.5, 10, 'Standup (sit-down edition)'], [10.5, 12, 'Sync about the sync'], [14, 15, 'Brainstorm: more synergy'], [15.5, 16.5, 'Meeting that could be an email']] },
+  { n: 'WED', c: '#f5a623', ev: [[9, 9.5, 'Standup'], [10, 12, 'Deep work (lol)'], [13, 14, 'Lunch & Learn: Advanced Excel'], [15, 17, 'All-hands (hands optional)']] },
+  { n: 'THU', c: '#9b59ff', ev: [[9, 10, 'Retro of the retro'], [11, 12, 'Vendor demo (cameras off)'], [13.5, 14.5, 'Alignment on alignment'], [15, 16.5, 'Status update on status updates']] },
+  { n: 'FRI', c: '#ff5a5f', ev: [[9, 10, 'Coffee ☕ (critical)'], [11, 11.5, 'Pretend standup'], [12, 14, 'Long lunch 🍕'], [15, 17, '"Working" from home 🏖️']] },
+];
+DAYS.forEach(d => d.ev = d.ev.map(([s, e, t]) => ({ s, e, t, c: false })));
+const FRI = DAYS[4];
+
+const today = new Date();
+const dow = (today.getDay() + 6) % 7; // 0 = Monday
+const dates = [0, 1, 2, 3, 4].map(i => new Date(today.getFullYear(), today.getMonth(), today.getDate() - dow + i));
+const mo = d => d.toLocaleString('en-US', { month: 'short' });
+const weekLabel = `Week of ${mo(dates[0])} ${dates[0].getDate()} – ${mo(dates[4]) !== mo(dates[0]) ? mo(dates[4]) + ' ' : ''}${dates[4].getDate()}, ${dates[4].getFullYear()}`;
+
+/* ---------- dialogue ---------- */
+const TAUNTS = ["Can't touch this! 🕺", "I'm the weekend's bodyguard!", "You'll never take me alive!", "Monday sends its regards!", "Catch me if you can!", "I've got brunch plans!", "Ha! Out of office!", "Is that a calendar invite or a bullet?", "Nobody cancels FRIDAY.", "TGIM? Never!"];
+const MISS_LINES = ["Missed!", "Too slow!", "Whiff!", "Nice try, Tuesday!", "Was that a warning shot?", "You aim like a Monday!"];
+const DODGE_LINES = ["Bullet time! 😎", "Dodged it!", "Too flexy for you!", "Yoga pays off!", "Limbo champion!"];
+const HIT_LINES = ["OW!", "My 3 o'clock!", "Not the long lunch!", "HR will hear about this!", "That was my coffee break!", "Ouch! Rude!", "I felt that in my weekend!"];
+const LOW_LINES = ["I have plans!", "Think of the weekend!", "Mercy! 🏳️", "I'll be a Thursday, I promise!", "Okay okay, I surrender! (not really)"];
+const BULL_LINES = ["RIGHT IN THE SPLEEN!", "Not the bullseye!!", "Critical hit?! RUDE!", "I needed that organ!", "That's going on my timesheet!"];
+const RELOAD_LINES = ["Reloading? 😏", "Out of ammo? Awkward.", "*dances menacingly*", "Take your time! 💃", "Click click! 🤭"];
+const DASH_LINES = ["Wheee!", "Parkour!", "Nope! ✈️", "Backflip!", "Can't corner me!"];
+
+/* ---------- layout ---------- */
+let W, H, DPR, S, L = {};
+function layout() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  S = clamp(Math.min(W / 1000, H / 720), 0.55, 1.5);
+  const top = 56 * S, bottom = 66 * S, side = 14 * S;
+  L.x = side; L.y = top; L.w = W - 2 * side; L.h = H - top - bottom;
+  L.timeW = Math.max(36, 56 * S);
+  L.headH = 46 * S;
+  L.colW = (L.w - L.timeW) / 5;
+  L.bodyY = L.y + L.headH;
+  L.hourH = (L.h - L.headH) / 8;
+}
+const colX = i => L.x + L.timeW + i * L.colW;
+const hourY = h => L.bodyY + (h - 9) * L.hourH;
+const evRect = (i, ev) => ({ x: colX(i) + 3 * S, y: hourY(ev.s) + 2 * S, w: L.colW - 6 * S, h: (ev.e - ev.s) * L.hourH - 4 * S });
+function charSize() {
+  const w = clamp(L.colW * 0.75, 64, 118 * S);
+  const h = w * 1.3;
+  return { w, h, leg: h * 0.55, arm: h * 0.45 };
+}
+addEventListener('resize', layout);
+layout();
+const TEAR = Array.from({ length: 97 }, () => Math.random());
+
+/* ---------- audio (synthesized) ---------- */
+let AC = null, master = null, noiseBuf = null, muted = false;
+function audio() {
+  if (!AC) {
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    AC = new C();
+    master = AC.createGain(); master.gain.value = muted ? 0 : 0.6; master.connect(AC.destination);
+    const len = AC.sampleRate * 0.8 | 0;
+    noiseBuf = AC.createBuffer(1, len, AC.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
+  if (AC.state === 'suspended') AC.resume();
+}
+function tone(type, f0, f1, dur, peak, delay = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + delay, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.05);
+}
+function noise(dur, type, f0, f1, q, peak, delay = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + delay, s = AC.createBufferSource(), fl = AC.createBiquadFilter(), g = AC.createGain();
+  s.buffer = noiseBuf; fl.type = type; fl.Q.value = q;
+  fl.frequency.setValueAtTime(f0, t); fl.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(fl); fl.connect(g); g.connect(master); s.start(t); s.stop(t + dur + 0.05);
+}
+const SFX = {
+  shot() { noise(0.3, 'lowpass', 4000, 300, 0.8, 1); tone('sine', 160, 45, 0.2, 0.9); },
+  hit() { tone('square', 520, 140, 0.25, 0.18); tone('sine', 900, 1600, 0.08, 0.25, 0.02); noise(0.08, 'bandpass', 2000, 800, 1, 0.4); },
+  boing() { tone('triangle', 180, 700, 0.18, 0.35); tone('triangle', 700, 220, 0.3, 0.3, 0.18); },
+  pop() { tone('sine', 250, 1400, 0.12, 0.5); noise(0.12, 'highpass', 3000, 1000, 0.7, 0.3); },
+  whoosh() { noise(0.35, 'bandpass', 400, 3500, 1.5, 0.6); },
+  click() { tone('square', 2000, 1500, 0.03, 0.15); tone('square', 1300, 900, 0.04, 0.15, 0.1); },
+  empty() { tone('square', 1100, 900, 0.03, 0.12); },
+  ding() { tone('sine', 1320, 1320, 0.4, 0.22); tone('sine', 1980, 1980, 0.5, 0.12, 0.07); },
+  sad() { tone('sawtooth', 520, 90, 1.4, 0.15); },
+};
+
+/* ---------- game state ---------- */
+let state = 'title', stateT = 0, fridayGone = false;
+let holes = [], parts = [], pows = [], pops = [], stains = [];
+let bulls = 0, hitStop = 0;
+const BLOOD = '#e0102f', BLOOD_DARK = '#8e0a1c';
+// Hit zones on Friday's belly bullseye (fraction of target radius). Anything else on the body is BODY.
+const ZONES = [
+  { max: 0.35, dmg: 8, pts: 500, label: 'BULLSEYE!' },
+  { max: 0.65, dmg: 5, pts: 250, label: 'NICE SHOT!' },
+  { max: 1.0, dmg: 3, pts: 150, label: '' },
+];
+const BODY = { dmg: 2, pts: 100, label: '' };
+const isLow = f => f.hp / f.maxHp <= 0.3;
+let score = 0, shots = 0, hits = 0, cancels = 0, playT = 0;
+let ammo = 6, reloading = false, reloadT = 0;
+let shake = 0, recoil = 0, muzzle = 0, muzzleX = 0, muzzleY = 0;
+let mx = W / 2, my = H / 2;
+let F = null;
+
+function newF() {
+  return {
+    x: 0, y: 0, w: 100, h: 130, hf: 0.2, leg: 0, arm: 0, rot: 0, z: 0, face: 0,
+    expr: 'scared', armMode: 'none', vx: 0, vy: 0, hp: 20, maxHp: 20, hpShown: 20, holes: [],
+    bubble: null, bubbleT: 0, phase: 0, t: 0, leanT: 0, leanDir: 1, flash: 0, hurtT: 0,
+    dashT: 0, dashDur: 0.6, dashCd: 1.5, matrixCd: 0, tauntT: 3, wp: null, wpT: 0,
+    dead: false, deadT: 0, fallDir: 1, dir: 1, mode: 'wander', reloadTaunted: false, sproing: false, bonus: 0,
+  };
+}
+function say(text, dur = 1.7) { F.bubble = text; F.bubbleT = dur; }
+
+function makeHole(u, v) {
+  return {
+    u, v, rot: rand(0, 6.28),
+    pts: Array.from({ length: 11 }, () => rand(0.72, 1.15)),
+    cr: Array.from({ length: 3 + (Math.random() * 2 | 0) }, () => ({ a: rand(0, 6.28), l: rand(1.5, 2.6), b: rand(-0.35, 0.35) })),
+  };
+}
+function addHole(x, y) {
+  holes.push(Object.assign(makeHole(), { fx: x / W, fy: y / H }));
+  if (holes.length > 400) holes.shift();
+  spawnPaper(x, y, 5, ['#ffffff', '#e4e7ee', '#cfd5df']);
+}
+function spawnPaper(x, y, n, colors) {
+  for (let i = 0; i < n; i++) {
+    const life = rand(0.6, 1.3);
+    parts.push({ x, y, vx: rand(-1, 1) * 320 * S, vy: rand(-520, -80) * S, rot: rand(0, 6.28), vr: rand(-14, 14), life, max: life, c: pick(colors), s: rand(4, 10) * S });
+  }
+}
+function addPop(x, y, text, color) { pops.push({ x, y, text, color, life: 1.1, max: 1.1 }); }
+
+function resetGame() {
+  holes = []; parts = []; pows = []; pops = []; stains = []; bulls = 0; hitStop = 0;
+  score = shots = hits = cancels = 0; playT = 0;
+  ammo = 6; reloading = false; fridayGone = false;
+  DAYS.forEach(d => d.ev.forEach(e => e.c = false));
+  F = null;
+}
+function startGame() {
+  state = 'sprout'; stateT = 0; F = newF(); playT = 0;
+}
+function startReload() {
+  if (reloading || ammo === 6) return;
+  reloading = true; reloadT = 1.0;
+}
+
+/* ---------- shooting ---------- */
+function hitTestF(px, py) {
+  const f = F, d = f.leg + f.h / 2;
+  const fx = f.x, fy = f.y + f.h / 2 + f.leg - f.z;
+  const cx = fx + d * Math.sin(f.rot), cy = fy - d * Math.cos(f.rot);
+  const rx = px - cx, ry = py - cy, c = Math.cos(-f.rot), s = Math.sin(-f.rot);
+  const lx = rx * c - ry * s, ly = rx * s + ry * c;
+  if (Math.abs(lx) <= f.w / 2 + 4 * S && Math.abs(ly) <= f.h / 2 + 4 * S) return { lx, ly, u: clamp(lx / f.w, -0.45, 0.45), v: clamp(ly / f.h, -0.45, 0.45) };
+  return null;
+}
+function checkCancel(px, py) {
+  for (let i = 0; i < 4; i++) for (const ev of DAYS[i].ev) {
+    const r = evRect(i, ev);
+    if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) {
+      if (!ev.c) {
+        ev.c = true; cancels++; score += 25;
+        addPop(px, py - 24 * S, 'Meeting cancelled! +25', '#169466'); SFX.ding();
+      }
+      return;
+    }
+  }
+}
+function fire() {
+  ammo--; shots++; recoil = 1; shake = Math.max(shake, 5 * S);
+  muzzle = 0.07; muzzleX = mx; muzzleY = my; SFX.shot();
+  let hitF = false;
+  if (state === 'play' && F && !F.dead) {
+    const h = hitTestF(mx, my);
+    if (h) {
+      const dodgeChance = 0.1 + 0.2 * (F.hp / F.maxHp);
+      if (F.matrixCd <= 0 && F.dashT <= 0 && Math.random() < dodgeChance) {
+        F.leanT = 0.6; F.leanDir = F.x >= mx ? 1 : -1; F.matrixCd = 1.6;
+        say(pick(DODGE_LINES), 1.3); SFX.whoosh();
+        addPop(mx, my - 20 * S, 'DODGED!', '#7a5cff');
+      } else { hitFriday(h); hitF = true; }
+    }
+  }
+  if (!hitF) {
+    addHole(mx, my);
+    checkCancel(mx, my);
+    if (state === 'play' && F && !F.dead && !F.bubble && Math.hypot(F.x - mx, F.y - my) < 230 * S && Math.random() < 0.6) say(pick(MISS_LINES), 1.2);
+  }
+  if (ammo <= 0) startReload();
+}
+function targetGeom(f) {
+  const hh = f.h * f.hf, bh = f.h - hh;
+  return { y: -f.h / 2 + hh + bh * 0.79, r: Math.min(f.w * 0.3, bh * 0.19) };
+}
+function hitFriday(h) {
+  const f = F;
+  const tg = targetGeom(f);
+  const td = Math.hypot(h.lx, h.ly - tg.y) / tg.r;
+  const z = ZONES.find(z => td <= z.max) || BODY;
+  const bull = z === ZONES[0];
+  f.hp = Math.max(0, f.hp - z.dmg); hits++; score += z.pts; f.flash = 0.2 + z.dmg * 0.02; f.hurtT = 0.45 + (bull ? 0.3 : 0);
+  const hole = makeHole(h.u, h.v);
+  hole.t0 = f.t; hole.dl = rand(0.12, 0.3) + z.dmg * 0.02; hole.dx = rand(-0.4, 0.4);
+  hole.sp = Array.from({ length: 2 + z.dmg }, () => ({ a: rand(0, 6.28), d: rand(1.2, 2.6), r: rand(0.15, 0.4) }));
+  f.holes.push(hole);
+  const kx = f.x - mx, ky = f.y - my, kd = Math.hypot(kx, ky) || 1;
+  const kb = 420 + z.dmg * 60;
+  f.vx += kx / kd * kb * S; f.vy += ky / kd * kb * S - 100 * S;
+  shake = (10 + z.dmg * 1.5) * S; SFX.hit();
+  if (bull) { bulls++; hitStop = 0.14; SFX.ding(); }
+  pows.push({ x: mx, y: my, text: bull ? 'BULLSEYE!' : pick(['POW!', 'BLAM!', 'BONK!', 'KAPOW!', 'SPLAT!']), life: bull ? 0.8 : 0.55, max: bull ? 0.8 : 0.55, rot: rand(-0.3, 0.3), big: bull });
+  spawnPaper(mx, my, 8 + z.dmg, [FRI.c, '#ffffff', '#ffd1d2']);
+  bleed(mx, my, z.dmg, kx / kd, ky / kd);
+  addPop(mx, my - 44 * S, '+' + z.pts + (z.label && !bull ? ' ' + z.label : ''), bull ? '#7a5cff' : '#e2381b');
+  f.dashCd = Math.min(f.dashCd, 0.4);
+  if (f.hp <= 0) killFriday();
+  else say(pick(bull ? BULL_LINES : isLow(f) ? LOW_LINES.concat(HIT_LINES) : HIT_LINES), 1.3);
+}
+function makeSplat(x, y, r, n) {
+  return {
+    fx: x / W, fy: y / H, r, rot: rand(0, 6.28),
+    pts: Array.from({ length: 9 }, () => rand(0.75, 1.1)),
+    blobs: Array.from({ length: n }, () => ({ a: rand(0, 6.28), d: rand(1.1, 2.2), r: rand(0.12, 0.32), long: Math.random() < 0.35 })),
+  };
+}
+function addStain(st) { stains.push(st); if (stains.length > 500) stains.shift(); }
+// Cartoon blood: a splat on the wall behind Friday plus droplets that land as stains.
+function bleed(x, y, amount, dx, dy) {
+  addStain(makeSplat(x + dx * 10 * S, y + dy * 10 * S, (9 + amount * 2.5) * S, 4 + amount));
+  const n = 6 + amount * 4;
+  for (let i = 0; i < n; i++) {
+    const life = rand(0.35, 0.9);
+    const sp = rand(150, 520) * S;
+    const a = Math.atan2(dy, dx) + rand(-1.3, 1.3);
+    parts.push({ kind: 'b', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - rand(120, 380) * S, rot: 0, vr: 0, life, max: life, s: rand(2.5, 6) * S });
+  }
+}
+function killFriday() {
+  const f = F;
+  f.dead = true; f.deadT = 0; f.fallDir = f.x < W / 2 ? 1 : -1; f.hurtT = 0; f.leanT = 0; f.dashT = 0; f.z = 0;
+  state = 'dying'; stateT = 0;
+  say('Tell Saturday… I tried… 💀', 2.6); SFX.sad();
+  f.bonus = Math.max(0, Math.round((60 - playT) * 25)); score += f.bonus;
+  spawnPaper(f.x, f.y, 30, [FRI.c, '#ffffff', '#ffd1d2', '#ffe14d']);
+  bleed(f.x, f.y, 6, 0, -1);
+}
+
+/* ---------- input ---------- */
+cv.addEventListener('pointermove', e => { mx = e.clientX; my = e.clientY; });
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  mx = e.clientX; my = e.clientY;
+  audio();
+  if (state === 'title') { startGame(); return; }
+  if (state === 'sprout') return;
+  if (state === 'over') { if (stateT > 0.8) { resetGame(); startGame(); } return; }
+  if (reloading || ammo <= 0) { SFX.empty(); return; }
+  fire();
+});
+cv.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'r' && (state === 'play' || state === 'dying')) startReload();
+  if (k === 'm') { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.6; }
+});
+
+/* ---------- update ---------- */
+function update(dt) {
+  stateT += dt;
+  shake *= Math.exp(-dt * 10); recoil *= Math.exp(-dt * 12); muzzle = Math.max(0, muzzle - dt);
+  if (reloading) {
+    reloadT -= dt;
+    if (reloadT <= 0) { reloading = false; ammo = 6; SFX.click(); if (F) F.reloadTaunted = false; }
+  }
+  for (const p of parts) { p.life -= dt; p.vy += 1100 * S * dt; p.vx *= Math.exp(-dt * 1.5); p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt; }
+  for (const p of parts) if (p.kind === 'b' && p.life <= 0 && p.x > 0 && p.x < W && p.y > 0 && p.y < H) addStain(makeSplat(p.x, p.y, p.s * 1.3, Math.random() < 0.5 ? 1 : 0));
+  parts = parts.filter(p => p.life > 0);
+  for (const p of pows) p.life -= dt;
+  pows = pows.filter(p => p.life > 0);
+  for (const p of pops) { p.life -= dt; p.y -= 45 * S * dt; }
+  pops = pops.filter(p => p.life > 0);
+
+  if (state === 'sprout') updateSprout(dt);
+  else if (state === 'play') { playT += dt; updateF(dt); }
+  else if (state === 'dying') { updateF(dt); if (F.deadT > 2.8) { state = 'over'; stateT = 0; } }
+  else if (state === 'over') updateF(dt);
+}
+
+function updateSprout(dt) {
+  const t = stateT, f = F, cs = charSize();
+  f.t += dt;
+  if (f.bubbleT > 0) { f.bubbleT -= dt; if (f.bubbleT <= 0) f.bubble = null; }
+  const col = { x: colX(4) + L.colW / 2, y: L.y + L.h / 2, w: L.colW, h: L.h, hf: L.headH / L.h };
+  const tgt = { x: W * 0.6, y: clamp(H * 0.5, cs.h / 2 + 50 * S, H - cs.leg - cs.h / 2 - 20 * S) };
+  if (t < 0.75) {
+    const k = t / 0.75;
+    Object.assign(f, { x: col.x + rand(-1, 1) * 6 * S * k, y: col.y + rand(-1, 1) * 3 * S * k, w: col.w, h: col.h, hf: col.hf, leg: 0, arm: 0, face: 0, rot: rand(-1, 1) * 0.01 * k });
+  } else if (t < 1.2) {
+    const k = (t - 0.75) / 0.45;
+    if (!f.sproing) { f.sproing = true; SFX.boing(); }
+    Object.assign(f, { x: col.x + rand(-2, 2) * S, y: col.y, w: col.w, h: col.h, hf: col.hf, rot: 0 });
+    f.leg = cs.leg * clamp(easeOutBack(k), 0, 1.2);
+    f.arm = cs.arm * k;
+    f.face = clamp((t - 0.9) / 0.25, 0, 1);
+    f.armMode = 'flail'; f.expr = 'scared';
+  } else if (t < 1.8) {
+    if (!fridayGone) { fridayGone = true; SFX.pop(); spawnPaper(col.x, col.y, 30, ['#ffffff', '#e4e7ee', FRI.c]); shake = 10 * S; }
+    const k = (t - 1.2) / 0.6, e = easeInOut(k);
+    f.w = lerp(col.w, cs.w, e); f.h = lerp(col.h, cs.h, e); f.hf = lerp(col.hf, 0.2, e);
+    f.leg = cs.leg; f.arm = cs.arm; f.face = 1;
+    f.x = lerp(col.x, tgt.x, e);
+    f.y = lerp(col.y, tgt.y, e) - Math.sin(Math.PI * k) * 170 * S;
+    f.rot = -Math.sin(Math.PI * k) * 0.5;
+    f.armMode = 'up'; f.expr = 'smug';
+  } else {
+    state = 'play'; stateT = 0;
+    Object.assign(f, { rot: 0, w: cs.w, h: cs.h, hf: 0.2, leg: cs.leg, arm: cs.arm, x: tgt.x, y: tgt.y });
+    say("NOPE! I'm outta here! 🏃", 2.2); f.tauntT = 4;
+  }
+  f.phase += dt * 14;
+}
+
+function startDash(minX, maxX, minY, maxY, dx, dy, d) {
+  const f = F;
+  f.dx0 = f.x; f.dy0 = f.y;
+  let tx = clamp(mx - dx / d * 280 * S, minX, maxX), ty = clamp(my - dy / d * 280 * S, minY, maxY);
+  if (Math.hypot(tx - mx, ty - my) < 140 * S) {
+    tx = mx < W / 2 ? maxX - rand(0, 100 * S) : minX + rand(0, 100 * S);
+    ty = my < H / 2 ? maxY - rand(0, 80 * S) : minY + rand(0, 80 * S);
+  }
+  f.dx1 = tx; f.dy1 = ty; f.dashDur = f.dashT = 0.6; f.flipDir = tx > f.x ? 1 : -1; f.dashCd = rand(2, 3.2);
+  say(pick(DASH_LINES), 1.2); SFX.whoosh();
+}
+
+function updateF(dt) {
+  const f = F;
+  f.t += dt;
+  f.flash = Math.max(0, f.flash - dt); f.hurtT = Math.max(0, f.hurtT - dt);
+  f.matrixCd -= dt; f.dashCd -= dt; f.leanT = Math.max(0, f.leanT - dt);
+  if (f.bubbleT > 0) { f.bubbleT -= dt; if (f.bubbleT <= 0) f.bubble = null; }
+  if (f.hurtT <= 0.2) f.hpShown = Math.max(f.hp, f.hpShown - dt * f.maxHp * 0.6);
+  const cs = charSize();
+  f.w = cs.w; f.h = cs.h; f.leg = cs.leg; f.arm = cs.arm; f.hf = 0.2;
+  const minX = f.w / 2 + 10 * S, maxX = W - f.w / 2 - 10 * S, minY = f.h / 2 + 46 * S, maxY = H - f.leg - f.h / 2 - 10 * S;
+
+  if (f.dead) {
+    f.deadT += dt;
+    f.rot = f.fallDir * Math.PI / 2 * easeOutBounce(clamp(f.deadT / 0.6, 0, 1));
+    f.vx *= Math.exp(-dt * 6); f.vy *= Math.exp(-dt * 6);
+    f.x = clamp(f.x + f.vx * dt, minX, maxX); f.y = clamp(f.y + f.vy * dt, minY, maxY); f.z = 0;
+    // keep the fallen body on screen and above the HUD
+    const len = f.leg + f.h, k = 1 - Math.exp(-dt * 8);
+    const maxFeetY = L.y + L.h - f.w * 0.6;
+    if (f.y + f.h / 2 + f.leg > maxFeetY) f.y = lerp(f.y, maxFeetY - f.h / 2 - f.leg, k);
+    const tx = f.fallDir > 0 ? Math.min(f.x, W - 16 * S - len) : Math.max(f.x, 16 * S + len);
+    f.x = lerp(f.x, tx, k);
+    f.expr = 'dead'; f.armMode = 'dead';
+    if (f.deadT < 1.6) f.phase += dt * 30;
+    return;
+  }
+
+  if (f.dashT > 0) {
+    f.dashT -= dt;
+    const p = 1 - Math.max(0, f.dashT) / f.dashDur, e = easeInOut(p);
+    const nx = lerp(f.dx0, f.dx1, e), ny = lerp(f.dy0, f.dy1, e);
+    f.vx = (nx - f.x) / dt; f.vy = (ny - f.y) / dt; f.x = nx; f.y = ny;
+    f.z = Math.sin(Math.PI * p) * 120 * S;
+    f.rot = f.flipDir * 2 * Math.PI * e;
+    f.armMode = 'up'; f.expr = 'smug'; f.phase += dt * 10;
+    if (f.dashT <= 0) { f.z = 0; f.rot = 0; f.vx *= 0.3; f.vy *= 0.3; }
+    return;
+  }
+
+  const dx = f.x - mx, dy = f.y - my, d = Math.hypot(dx, dy) || 1;
+  const R = 270 * S;
+  const spdMul = isLow(f) ? 0.85 : 1 + (1 - f.hp / f.maxHp) * 0.4;
+  let tx = 0, ty = 0, spd = 0;
+  if (reloading) {
+    f.mode = 'taunt';
+    const side = f.x < mx ? -1 : 1;
+    const gx = clamp(mx + side * 150 * S, minX, maxX), gy = clamp(my - 30 * S, minY, maxY);
+    const gdx = gx - f.x, gdy = gy - f.y, gd = Math.hypot(gdx, gdy);
+    if (gd > 12 * S) { tx = gdx / gd; ty = gdy / gd; spd = Math.min(420 * S, gd * 4); }
+    if (!f.reloadTaunted) { f.reloadTaunted = true; if (Math.random() < 0.75) say(pick(RELOAD_LINES)); }
+  } else if (d < R) {
+    f.mode = 'flee';
+    tx = dx / d; ty = dy / d;
+    const m = 150 * S;
+    if (f.x - minX < m) tx += (1 - (f.x - minX) / m) * 1.5;
+    if (maxX - f.x < m) tx -= (1 - (maxX - f.x) / m) * 1.5;
+    if (f.y - minY < m) ty += (1 - (f.y - minY) / m) * 1.5;
+    if (maxY - f.y < m) ty -= (1 - (maxY - f.y) / m) * 1.5;
+    const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+    spd = (360 + 320 * (1 - d / R)) * S * spdMul;
+    const wallD = Math.min(f.x - minX, maxX - f.x, f.y - minY, maxY - f.y);
+    if (wallD < 70 * S && d < 190 * S && f.dashCd <= 0) { startDash(minX, maxX, minY, maxY, dx, dy, d); return; }
+  } else {
+    f.mode = 'wander';
+    f.wpT -= dt;
+    if (!f.wp || f.wpT <= 0 || Math.hypot(f.wp.x - f.x, f.wp.y - f.y) < 20 * S) {
+      f.wp = { x: rand(minX, maxX), y: rand(minY, maxY) }; f.wpT = rand(1.5, 3.5);
+    }
+    const gx = f.wp.x - f.x, gy = f.wp.y - f.y, gd = Math.hypot(gx, gy) || 1;
+    tx = gx / gd; ty = gy / gd; spd = 170 * S * spdMul;
+    f.tauntT -= dt;
+    if (f.tauntT <= 0 && !f.bubble) { say(pick(isLow(f) ? LOW_LINES : TAUNTS)); f.tauntT = rand(3.5, 6.5); }
+  }
+  const k = 1 - Math.exp(-dt * 7);
+  f.vx += (tx * spd - f.vx) * k; f.vy += (ty * spd - f.vy) * k;
+  f.x += f.vx * dt; f.y += f.vy * dt;
+  if (f.x < minX) { f.x = minX; f.vx = Math.max(0, f.vx); }
+  if (f.x > maxX) { f.x = maxX; f.vx = Math.min(0, f.vx); }
+  if (f.y < minY) { f.y = minY; f.vy = Math.max(0, f.vy); }
+  if (f.y > maxY) { f.y = maxY; f.vy = Math.min(0, f.vy); }
+  const sp = Math.hypot(f.vx, f.vy);
+  if (Math.abs(f.vx) > 20 * S) f.dir = Math.sign(f.vx);
+  f.phase += dt * (sp / (f.leg * 0.3 + 1)) + (f.mode === 'taunt' ? dt * 8 : 0);
+  if (f.leanT > 0) { const p = 1 - f.leanT / 0.6; f.rot = f.leanDir * 1.25 * Math.sin(Math.PI * p); }
+  else f.rot = clamp(f.vx / (S * 2400), -0.22, 0.22);
+  f.z = f.mode === 'taunt' ? Math.abs(Math.sin(f.t * 8)) * 14 * S : Math.abs(Math.sin(f.phase)) * Math.min(10 * S, sp * 0.02);
+  f.expr = f.hurtT > 0 ? 'hurt' : f.leanT > 0 ? 'smug' : f.mode === 'taunt' ? 'smug' : (f.mode === 'flee' && d < 170 * S) ? 'scared' : 'normal';
+  f.armMode = f.hurtT > 0 ? 'up' : f.leanT > 0 ? 'out' : f.mode === 'taunt' ? 'dance' : f.mode === 'flee' ? 'flail' : 'idle';
+}
+
+/* ---------- drawing: calendar ---------- */
+function drawEventBox(x, y, w, h, ev, color, fs) {
+  if (h <= 1 || w <= 1) return;
+  ctx.save();
+  rr(x, y, w, h, Math.min(5 * S, h / 3));
+  ctx.fillStyle = hexA(color, 0.17); ctx.fill();
+  ctx.clip();
+  ctx.fillStyle = color; ctx.fillRect(x, y, Math.max(2, 3.5 * S), h);
+  if (fs >= 7) {
+    ctx.fillStyle = '#1f2430'; ctx.font = `600 ${fs}px ${FONT}`;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    const lh = fs * 1.2;
+    wrapText(ev.t, x + Math.max(2, 3.5 * S) + 4 * S, y + 3 * S, w - 10 * S, lh, Math.max(1, Math.floor((h - 4 * S) / lh)));
+  }
+  if (ev.c) {
+    ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillRect(x, y, w, h);
+    ctx.translate(x + w / 2, y + h / 2); ctx.rotate(-0.18);
+    const sf = Math.max(7, Math.min(fs * 1.25, w / 7.5, h * 0.55));
+    ctx.font = `900 ${sf}px ${COMIC}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText('CANCELLED').width;
+    ctx.strokeStyle = '#d7263d'; ctx.lineWidth = Math.max(1.5, 2 * S);
+    ctx.strokeRect(-tw / 2 - 5 * S, -sf * 0.7, tw + 10 * S, sf * 1.4);
+    ctx.fillStyle = '#d7263d'; ctx.fillText('CANCELLED', 0, 1);
+  }
+  ctx.restore();
+}
+
+function drawCalendar() {
+  ctx.save();
+  ctx.shadowColor = 'rgba(30,40,60,0.18)'; ctx.shadowBlur = 18 * S; ctx.shadowOffsetY = 6 * S;
+  rr(L.x, L.y, L.w, L.h, 12 * S); ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  rr(L.x, L.y, L.w, L.h, 12 * S); ctx.clip();
+  ctx.fillStyle = '#f7f8fb'; ctx.fillRect(L.x, L.y, L.w, L.headH);
+  ctx.strokeStyle = '#e8ebf1'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let h = 9; h <= 17; h++) { const y = Math.round(hourY(h)) + 0.5; ctx.moveTo(L.x + L.timeW, y); ctx.lineTo(L.x + L.w, y); }
+  for (let i = 0; i <= 4; i++) { const x = Math.round(colX(i)) + 0.5; ctx.moveTo(x, L.y); ctx.lineTo(x, L.y + L.h); }
+  ctx.stroke();
+
+  ctx.fillStyle = '#8a93a6'; ctx.font = `600 ${Math.max(9, 11 * S)}px ${FONT}`;
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (let h = 9; h <= 16; h++) {
+    const label = (h > 12 ? h - 12 : h) + (h >= 12 ? ' PM' : ' AM');
+    ctx.fillText(label, L.x + L.timeW - 6 * S, hourY(h) + 9 * S);
+  }
+
+  const fs = Math.min(12.5 * S, L.colW * 0.08);
+  for (let i = 0; i < 5; i++) {
+    if (i === 4 && state !== 'title') continue;
+    const d = DAYS[i], cx = colX(i) + L.colW / 2;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#8a93a6'; ctx.font = `700 ${Math.max(9, 11 * S)}px ${FONT}`;
+    ctx.fillText(d.n, cx, L.y + 13 * S);
+    const isToday = i === dow;
+    if (isToday) { ctx.fillStyle = d.c; ctx.beginPath(); ctx.arc(cx, L.y + 31 * S, 13 * S, 0, 7); ctx.fill(); }
+    ctx.fillStyle = isToday ? '#fff' : '#1f2430'; ctx.font = `800 ${17 * S}px ${FONT}`;
+    ctx.fillText(dates[i].getDate(), cx, L.y + 32 * S);
+    for (const ev of d.ev) { const r = evRect(i, ev); drawEventBox(r.x, r.y, r.w, r.h, ev, d.c, fs); }
+  }
+  ctx.restore();
+
+  if (fridayGone) drawVoid();
+  rr(L.x, L.y, L.w, L.h, 12 * S); ctx.strokeStyle = '#d5dae3'; ctx.lineWidth = 1; ctx.stroke();
+}
+
+function drawVoid() {
+  const x0 = colX(4) + 3 * S, x1 = L.x + L.w - 3 * S, y0 = L.y + 3 * S, y1 = L.y + L.h - 3 * S;
+  const step = 13 * S;
+  let k = 0;
+  const j = () => TEAR[(k++) % TEAR.length] * 7 * S;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x0 + j(), y0 + j());
+  for (let x = x0 + step; x < x1; x += step) ctx.lineTo(x, y0 + j());
+  for (let y = y0; y < y1; y += step) ctx.lineTo(x1 - j(), y);
+  for (let x = x1; x > x0; x -= step) ctx.lineTo(x, y1 - j());
+  for (let y = y1; y > y0; y -= step) ctx.lineTo(x0 + j(), y);
+  ctx.closePath();
+  const g = ctx.createLinearGradient(0, y0, 0, y1);
+  g.addColorStop(0, '#2c2540'); g.addColorStop(1, '#120f19');
+  ctx.fillStyle = g; ctx.fill();
+  ctx.lineWidth = 3 * S; ctx.strokeStyle = '#dfe3ea'; ctx.stroke();
+  ctx.clip();
+  const cx = (x0 + x1) / 2, fs = Math.max(9, Math.min(14 * S, L.colW * 0.09));
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.font = `800 ${fs * 1.2}px ${FONT}`;
+  ctx.fillText('🚪 OOO', cx, L.y + L.h * 0.3);
+  ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = `600 ${fs}px ${FONT}`;
+  wrapText('Friday has left the building.', cx, L.y + L.h * 0.3 + fs * 2, (x1 - x0) * 0.85, fs * 1.3, 4);
+  ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.font = `italic 500 ${fs * 0.85}px ${FONT}`;
+  wrapText('Back Monday? Unlikely.', cx, L.y + L.h * 0.62, (x1 - x0) * 0.85, fs * 1.2, 3);
+  ctx.restore();
+}
+
+function drawHole(x, y, h, r) {
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(h.rot);
+  ctx.fillStyle = 'rgba(40,30,20,0.13)';
+  ctx.beginPath(); ctx.arc(0, 0, r * 1.7, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(40,40,50,0.55)'; ctx.lineWidth = Math.max(1, r * 0.12);
+  ctx.beginPath();
+  for (const c of h.cr) {
+    ctx.moveTo(Math.cos(c.a) * r * 0.9, Math.sin(c.a) * r * 0.9);
+    const mxx = Math.cos(c.a + c.b) * r * (c.l * 0.65), myy = Math.sin(c.a + c.b) * r * (c.l * 0.65);
+    ctx.lineTo(mxx, myy);
+    ctx.lineTo(Math.cos(c.a - c.b * 0.5) * r * c.l, Math.sin(c.a - c.b * 0.5) * r * c.l);
+  }
+  ctx.stroke();
+  ctx.beginPath();
+  const n = h.pts.length;
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2, rr2 = r * h.pts[i];
+    i ? ctx.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2) : ctx.moveTo(Math.cos(a) * rr2, Math.sin(a) * rr2);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#1b1620'; ctx.fill();
+  ctx.strokeStyle = '#9aa0ab'; ctx.lineWidth = Math.max(1, r * 0.2); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx.beginPath(); ctx.arc(-r * 0.25, -r * 0.25, r * 0.35, 0, 7); ctx.fill();
+  ctx.restore();
+}
+
+/* ---------- drawing: Friday ---------- */
+function limb(x0, y0, a1, l1, a2, l2, side) {
+  const x1 = x0 + side * Math.sin(a1) * l1, y1 = y0 + Math.cos(a1) * l1;
+  const x2 = x1 + side * Math.sin(a2) * l2, y2 = y1 + Math.cos(a2) * l2;
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  return [x2, y2];
+}
+
+function drawFridayBody(f) {
+  const w = f.w, h = f.h, hh = h * f.hf, top = -h / 2 + hh, bh = h - hh;
+  const r = Math.min(w, h) * 0.07;
+  ctx.save();
+  rr(-w / 2, -h / 2, w, h, r); ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = FRI.c; ctx.fillRect(-w / 2, -h / 2, w, hh);
+  ctx.fillStyle = '#fff'; ctx.font = `900 ${Math.min(hh * 0.5, w * 0.22)}px ${FONT}`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('FRI ' + dates[4].getDate(), 0, -h / 2 + hh / 2 + 1);
+  ctx.strokeStyle = '#eef0f4'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let k = 1; k < 8; k++) { const y = top + k * bh / 8; ctx.moveTo(-w / 2, y); ctx.lineTo(w / 2, y); }
+  ctx.stroke();
+  const fs = Math.min(12.5 * S, w * 0.08);
+  for (const ev of FRI.ev) {
+    const ey = top + (ev.s - 9) / 8 * bh, eh = (ev.e - ev.s) / 8 * bh;
+    drawEventBox(-w / 2 + w * 0.04, ey + 1, w * 0.92, eh - 2, ev, FRI.c, fs);
+  }
+  if (f.face > 0) drawTarget(f);
+  const hr = w * 0.07;
+  for (const hole of f.holes) {
+    const hx = hole.u * w, hy = hole.v * h;
+    ctx.fillStyle = BLOOD;
+    for (const b of hole.sp) { ctx.beginPath(); ctx.arc(hx + Math.cos(b.a) * hr * b.d, hy + Math.sin(b.a) * hr * b.d, hr * b.r, 0, 7); ctx.fill(); }
+    const len = Math.min(hole.dl * h, (f.t - hole.t0) * h * 0.22);
+    if (len > 0) {
+      ctx.strokeStyle = BLOOD; ctx.lineCap = 'round'; ctx.lineWidth = hr * 0.55;
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.quadraticCurveTo(hx + hole.dx * hr, hy + len * 0.5, hx + hole.dx * hr * 0.6, hy + len); ctx.stroke();
+      ctx.beginPath(); ctx.arc(hx + hole.dx * hr * 0.6, hy + len, hr * 0.42, 0, 7); ctx.fill();
+    }
+  }
+  for (const hole of f.holes) drawHole(hole.u * w, hole.v * h, hole, hr);
+  if (f.flash > 0) { ctx.fillStyle = `rgba(255,40,40,${Math.min(0.5, f.flash * 2.5)})`; ctx.fillRect(-w / 2, -h / 2, w, h); }
+  ctx.restore();
+  rr(-w / 2, -h / 2, w, h, r);
+  ctx.lineWidth = Math.max(1.5, w * 0.02); ctx.strokeStyle = '#2b2b38'; ctx.stroke();
+  ctx.restore();
+}
+
+function drawTarget(f) {
+  const tg = targetGeom(f), r = tg.r * Math.max(0, easeOutBack(f.face));
+  if (r < 1) return;
+  const rings = [[1, '#e2381b'], [0.65, '#ffffff'], [0.35, '#e2381b']];
+  ctx.lineWidth = Math.max(1, r * 0.06); ctx.strokeStyle = '#1b1620';
+  for (const [k, c] of rings) { ctx.beginPath(); ctx.arc(0, tg.y, r * k, 0, 7); ctx.fillStyle = c; ctx.fill(); ctx.stroke(); }
+  ctx.fillStyle = '#ffe14d'; ctx.beginPath(); ctx.arc(0, tg.y, r * 0.12, 0, 7); ctx.fill();
+}
+function drawSplat(st) {
+  const x = st.fx * W, y = st.fy * H, r = st.r;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(st.rot);
+  ctx.fillStyle = BLOOD;
+  for (const b of st.blobs) {
+    const bx = Math.cos(b.a) * r * b.d, by = Math.sin(b.a) * r * b.d;
+    if (b.long) {
+      ctx.beginPath(); ctx.ellipse(bx * 0.8, by * 0.8, r * b.d * 0.45, r * b.r * 0.7, b.a, 0, 7); ctx.fill();
+    }
+    ctx.beginPath(); ctx.arc(bx, by, r * b.r, 0, 7); ctx.fill();
+  }
+  ctx.beginPath();
+  const n = st.pts.length;
+  for (let i = 0; i <= n; i++) {
+    const a = i / n * Math.PI * 2, rr2 = r * 0.75 * st.pts[i % n];
+    i ? ctx.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2) : ctx.moveTo(Math.cos(a) * rr2, Math.sin(a) * rr2);
+  }
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = BLOOD_DARK; ctx.lineWidth = Math.max(1, r * 0.08); ctx.stroke();
+  if (r > 6) { ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.beginPath(); ctx.ellipse(-r * 0.25, -r * 0.3, r * 0.18, r * 0.1, -0.6, 0, 7); ctx.fill(); }
+  ctx.restore();
+}
+function drawFace(f) {
+  if (f.face <= 0) return;
+  const w = f.w, h = f.h, hh = h * f.hf, bh = h - hh, top = -h / 2 + hh;
+  const er = Math.min(w * 0.13, bh * 0.11) * Math.max(0, easeOutBack(f.face));
+  if (er <= 0.5) return;
+  const ey = top + bh * 0.25, ex = w * 0.21;
+  let lx = mx - f.x, ly = my - f.y; const ld = Math.hypot(lx, ly) || 1; lx /= ld; ly /= ld;
+  const c = Math.cos(-f.rot), s = Math.sin(-f.rot); [lx, ly] = [lx * c - ly * s, lx * s + ly * c];
+  const lw = Math.max(1.5, er * 0.2);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = lw; ctx.strokeStyle = '#1b1620';
+  for (const side of [-1, 1]) {
+    const cx = side * ex;
+    if (f.expr === 'dead') {
+      ctx.beginPath();
+      ctx.moveTo(cx - er * 0.6, ey - er * 0.6); ctx.lineTo(cx + er * 0.6, ey + er * 0.6);
+      ctx.moveTo(cx + er * 0.6, ey - er * 0.6); ctx.lineTo(cx - er * 0.6, ey + er * 0.6);
+      ctx.stroke(); continue;
+    }
+    if (f.expr === 'hurt') {
+      ctx.beginPath();
+      ctx.moveTo(cx - side * er * 0.6, ey - er * 0.55); ctx.lineTo(cx + side * er * 0.5, ey); ctx.lineTo(cx - side * er * 0.6, ey + er * 0.55);
+      ctx.stroke(); continue;
+    }
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(cx, ey, er, 0, 7); ctx.fill(); ctx.stroke();
+    const pr = er * (f.expr === 'scared' ? 0.25 : 0.45);
+    ctx.fillStyle = '#1b1620';
+    ctx.beginPath(); ctx.arc(cx + lx * er * 0.45, ey + ly * er * 0.45, pr, 0, 7); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(cx + lx * er * 0.45 - pr * 0.35, ey + ly * er * 0.45 - pr * 0.35, pr * 0.3, 0, 7); ctx.fill();
+    if (f.expr === 'smug') {
+      ctx.save(); ctx.beginPath(); ctx.arc(cx, ey, er, 0, 7); ctx.clip();
+      ctx.fillStyle = '#ffe0e1'; ctx.fillRect(cx - er, ey - er, er * 2, er * 0.95);
+      ctx.restore();
+      ctx.beginPath(); ctx.moveTo(cx - er, ey - er * 0.05); ctx.lineTo(cx + er, ey - er * 0.05); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, ey, er, 0, 7); ctx.stroke();
+    }
+    if (f.expr === 'scared') {
+      ctx.beginPath(); ctx.moveTo(cx + side * er * 0.9, ey - er * 1.25); ctx.lineTo(cx - side * er * 0.6, ey - er * 1.65); ctx.stroke();
+    } else if (f.expr === 'smug') {
+      ctx.beginPath(); ctx.moveTo(cx + side * er * 0.9, ey - er * 1.6); ctx.lineTo(cx - side * er * 0.6, ey - er * 1.25); ctx.stroke();
+    }
+  }
+  const my0 = ey + er * 2.3;
+  ctx.fillStyle = '#1b1620';
+  switch (f.expr) {
+    case 'smug':
+      ctx.beginPath(); ctx.moveTo(-er * 1.0, my0 - er * 0.1); ctx.quadraticCurveTo(0, my0 + er * 0.5, er * 1.1, my0 - er * 0.5); ctx.stroke();
+      break;
+    case 'scared': {
+      const wob = Math.sin(f.t * 30) * er * 0.08;
+      ctx.beginPath(); ctx.ellipse(0, my0, er * 0.55 + wob, er * 0.75, 0, 0, 7); ctx.fill();
+      break;
+    }
+    case 'hurt':
+      ctx.beginPath(); ctx.ellipse(0, my0, er * 0.9, er * 0.6, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = '#ff8fa3'; ctx.beginPath(); ctx.ellipse(0, my0 + er * 0.3, er * 0.45, er * 0.25, 0, 0, 7); ctx.fill();
+      break;
+    case 'dead':
+      ctx.beginPath(); ctx.moveTo(-er * 0.9, my0); ctx.lineTo(er * 0.9, my0); ctx.stroke();
+      ctx.fillStyle = '#ff8fa3'; ctx.beginPath(); ctx.ellipse(er * 0.3, my0 + er * 0.45, er * 0.3, er * 0.45, 0, 0, 7); ctx.fill();
+      ctx.stroke();
+      break;
+    default:
+      ctx.beginPath(); ctx.arc(0, my0 - er * 0.7, er * 1.1, 0.2 * Math.PI, 0.8 * Math.PI); ctx.stroke();
+  }
+}
+
+function drawFlag(hx, hy, len, lw, t) {
+  ctx.beginPath(); ctx.moveTo(hx, hy + lw * 2); ctx.lineTo(hx, hy - len); ctx.stroke();
+  const fw = len * 0.75, fh = len * 0.45;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.moveTo(hx, hy - len);
+  for (let i = 0; i <= 8; i++) { const u = i / 8; ctx.lineTo(hx + u * fw, hy - len + Math.sin(t * 9 + u * 5) * fh * 0.15 * u); }
+  for (let i = 8; i >= 0; i--) { const u = i / 8; ctx.lineTo(hx + u * fw, hy - len + fh + Math.sin(t * 9 + u * 5) * fh * 0.15 * u); }
+  ctx.closePath(); ctx.fill();
+  ctx.save(); ctx.lineWidth = lw * 0.5; ctx.stroke(); ctx.restore();
+}
+
+function drawFriday(f) {
+  const feetX = f.x, feetY = f.y + f.h / 2 + f.leg;
+  // ground shadow
+  if (!f.dead || f.deadT < 0.3) {
+    ctx.fillStyle = `rgba(20,25,40,${0.18 * clamp(1 - f.z / (160 * S), 0.2, 1)})`;
+    ctx.beginPath(); ctx.ellipse(feetX, feetY + 2 * S, f.w * 0.45 * clamp(1 - f.z / (250 * S), 0.4, 1), f.w * 0.1, 0, 0, 7); ctx.fill();
+  }
+  if (f.dead) {
+    const k = clamp((f.deadT - 0.4) / 2, 0, 1), d = (f.leg + f.h / 2) * 0.75;
+    ctx.fillStyle = BLOOD;
+    ctx.beginPath(); ctx.ellipse(feetX + f.fallDir * d, feetY + 4 * S, f.w * 0.9 * k, f.w * 0.22 * k, 0, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(feetX + f.fallDir * d * 0.6, feetY + 8 * S, f.w * 0.5 * k, f.w * 0.14 * k, 0, 0, 7); ctx.fill();
+  }
+  const lw = Math.max(2.5, f.w * 0.04);
+  ctx.save();
+  ctx.translate(feetX, feetY - f.z);
+  ctx.rotate(f.rot);
+  ctx.translate(0, -(f.leg + f.h / 2));
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#1b1620'; ctx.fillStyle = '#1b1620'; ctx.lineWidth = lw;
+  // legs
+  if (f.leg > 1) {
+    const sp = Math.hypot(f.vx, f.vy);
+    let sw = state === 'sprout' ? 0.6 : clamp(sp / (320 * S), 0, 1) * 0.8 + 0.06;
+    if (f.dead) sw = f.deadT < 1.6 ? 0.15 : 0;
+    if (f.dashT > 0) sw = 0.2;
+    for (const off of [0, Math.PI]) {
+      const hip = off ? 1 : -1;
+      const p = f.phase + off;
+      let a1 = f.dir * Math.sin(p) * sw;
+      let a2 = a1 - f.dir * Math.max(0, Math.sin(p + 1.2)) * sw * 1.1;
+      if (f.dashT > 0) { a1 = hip * 0.9; a2 = -hip * 0.4; }
+      const [fx2, fy2] = limb(hip * f.w * 0.22, f.h / 2, a1, f.leg * 0.5, a2, f.leg * 0.52, 1);
+      ctx.beginPath(); ctx.ellipse(fx2 + f.dir * lw * 0.9, fy2, lw * 1.9, lw * 1.05, 0, 0, 7); ctx.fill();
+    }
+  }
+  drawFridayBody(f);
+  // arms
+  if (f.arm > 1) {
+    const t = f.t;
+    const flag = !f.dead && isLow(f) && state !== 'sprout';
+    for (const side of [-1, 1]) {
+      let a1, a2;
+      switch (f.armMode) {
+        case 'flail': a1 = 2.3 + Math.sin(t * 20 + side * 1.7) * 0.6; a2 = a1 + Math.sin(t * 20 + side) * 0.8; break;
+        case 'up': a1 = 2.7; a2 = 2.9 + Math.sin(t * 30 + side) * 0.15; break;
+        case 'out': a1 = 1.5; a2 = 1.55; break;
+        case 'dance': a1 = 1.7 + Math.sin(t * 9 + (side > 0 ? 0 : Math.PI)) * 0.9; a2 = a1 + 0.9; break;
+        case 'dead': a1 = 1.2; a2 = 1.45; break;
+        default: a1 = 0.35 + Math.sin(t * 2 + side) * 0.08; a2 = a1 + 0.35;
+      }
+      if (flag && side === 1) { a1 = 2.5 + Math.sin(t * 6) * 0.25; a2 = 2.9 + Math.sin(t * 6) * 0.2; }
+      const [hx, hy] = limb(side * (f.w / 2 - lw * 0.3), -f.h * 0.02, a1, f.arm * 0.5, a2, f.arm * 0.5, side);
+      ctx.beginPath(); ctx.arc(hx, hy, lw * 1.1, 0, 7); ctx.fill();
+      if (flag && side === 1) drawFlag(hx, hy, f.arm * 0.8, lw, t);
+    }
+  }
+  drawFace(f);
+  ctx.restore();
+
+  // ghost after death
+  if (f.dead && f.deadT > 0.9) {
+    const d = f.leg + f.h / 2;
+    const cx = feetX + d * Math.sin(f.rot), cy = feetY - d * Math.cos(f.rot);
+    const k = f.deadT - 0.9;
+    const gx = cx + Math.sin(k * 3) * 14 * S, gy = cy - 30 * S - k * 55 * S;
+    const gw = f.w * 0.55, gh = f.h * 0.55;
+    ctx.save();
+    ctx.globalAlpha = clamp(0.85 - k * 0.2, 0, 0.85);
+    rr(gx - gw / 2, gy - gh / 2, gw, gh, gw * 0.15); ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fill();
+    ctx.strokeStyle = '#8a93a6'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = '#1b1620';
+    ctx.beginPath(); ctx.arc(gx - gw * 0.18, gy - gh * 0.05, gw * 0.06, 0, 7); ctx.arc(gx + gw * 0.18, gy - gh * 0.05, gw * 0.06, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#ffcf33'; ctx.lineWidth = 3 * S;
+    ctx.beginPath(); ctx.ellipse(gx, gy - gh / 2 - 8 * S, gw * 0.35, gw * 0.1, 0, 0, 7); ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawBubble(f) {
+  if (!f.bubble) return;
+  const d = f.leg + f.h / 2;
+  const feetY = f.y + f.h / 2 + f.leg - f.z;
+  const cx = f.x + d * Math.sin(f.rot), cy = feetY - d * Math.cos(f.rot);
+  const ax = cx, ay = cy - f.h / 2 - 6 * S;
+  const fs = Math.max(12, 15 * S);
+  ctx.font = `700 ${fs}px ${FONT}`;
+  const tw = ctx.measureText(f.bubble).width, pad = 10 * S;
+  const bw = tw + pad * 2, bh = fs + pad * 1.4;
+  const bx = clamp(ax - bw / 2, 6, W - bw - 6);
+  const by = clamp(ay - bh - 14 * S, 6, H - bh - 6);
+  const pop = Math.min(1, (f.bubbleT > 0 ? 1 : 0));
+  ctx.save();
+  ctx.globalAlpha = clamp(f.bubbleT * 4, 0, 1) * pop;
+  rr(bx, by, bw, bh, 10 * S); ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.strokeStyle = '#1b1620'; ctx.lineWidth = 2 * S; ctx.stroke();
+  const tx = clamp(ax, bx + 14 * S, bx + bw - 14 * S);
+  if (ay > by + bh) {
+    ctx.beginPath(); ctx.moveTo(tx - 7 * S, by + bh - 1.5 * S); ctx.lineTo(ax, ay); ctx.lineTo(tx + 7 * S, by + bh - 1.5 * S); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(tx - 7 * S, by + bh); ctx.lineTo(ax, ay); ctx.lineTo(tx + 7 * S, by + bh); ctx.stroke();
+  }
+  ctx.fillStyle = '#1b1620'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(f.bubble, bx + bw / 2, by + bh / 2 + 1);
+  ctx.restore();
+}
+
+/* ---------- drawing: fx & HUD ---------- */
+function drawFx() {
+  for (const p of parts) {
+    if (p.kind === 'b') { ctx.fillStyle = BLOOD; ctx.beginPath(); ctx.arc(p.x, p.y, p.s, 0, 7); ctx.fill(); continue; }
+    ctx.save(); ctx.globalAlpha = clamp(p.life / p.max * 1.5, 0, 1);
+    ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+    ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s * 0.35, p.s, p.s * 0.7);
+    ctx.strokeStyle = 'rgba(0,0,0,0.15)'; ctx.lineWidth = 1; ctx.strokeRect(-p.s / 2, -p.s * 0.35, p.s, p.s * 0.7);
+    ctx.restore();
+  }
+  for (const p of pows) {
+    const age = p.max - p.life;
+    const sc = age < 0.08 ? lerp(0.3, 1.15, age / 0.08) : 1.15 - Math.min(0.15, (age - 0.08));
+    ctx.save(); ctx.translate(p.x, p.y - 30 * S); ctx.rotate(p.rot); ctx.scale(sc * (p.big ? 1.5 : 1), sc * (p.big ? 1.5 : 1));
+    ctx.globalAlpha = clamp(p.life / p.max * 3, 0, 1);
+    ctx.beginPath();
+    for (let i = 0; i < 24; i++) {
+      const a = i / 24 * Math.PI * 2, r = (i % 2 ? 30 : 50) * S;
+      i ? ctx.lineTo(Math.cos(a) * r * 1.25, Math.sin(a) * r) : ctx.moveTo(Math.cos(a) * r * 1.25, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#ffe14d'; ctx.fill(); ctx.strokeStyle = '#e2381b'; ctx.lineWidth = 3 * S; ctx.stroke();
+    ctx.font = `900 ${(p.big ? 17 : 24) * S}px ${COMIC}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 4 * S; ctx.strokeStyle = '#fff'; ctx.strokeText(p.text, 0, 2 * S);
+    ctx.fillStyle = '#e2381b'; ctx.fillText(p.text, 0, 2 * S);
+    ctx.restore();
+  }
+  for (const p of pops) {
+    ctx.save(); ctx.globalAlpha = clamp(p.life / p.max * 2, 0, 1);
+    ctx.font = `800 ${Math.max(12, 16 * S)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const x = clamp(p.x, ctx.measureText(p.text).width / 2 + 8, W - ctx.measureText(p.text).width / 2 - 8);
+    ctx.lineWidth = 4 * S; ctx.strokeStyle = '#fff'; ctx.strokeText(p.text, x, p.y);
+    ctx.fillStyle = p.color; ctx.fillText(p.text, x, p.y);
+    ctx.restore();
+  }
+  if (muzzle > 0) {
+    ctx.save(); ctx.globalAlpha = muzzle / 0.07;
+    ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 3 * S;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = i / 8 * Math.PI * 2 + 0.3;
+      ctx.moveTo(muzzleX + Math.cos(a) * 12 * S, muzzleY + Math.sin(a) * 12 * S);
+      ctx.lineTo(muzzleX + Math.cos(a) * 26 * S, muzzleY + Math.sin(a) * 26 * S);
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#fff6c2'; ctx.beginPath(); ctx.arc(muzzleX, muzzleY, 10 * S, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawTopBar() {
+  const y = L.y / 2;
+  ctx.textBaseline = 'middle';
+  const fs = Math.max(13, Math.min(20 * S, W / 34));
+  ctx.font = `800 ${fs}px ${FONT}`; ctx.fillStyle = '#1f2430'; ctx.textAlign = 'left';
+  ctx.fillText('📅 ' + weekLabel, L.x + 4 * S, y);
+  ctx.textAlign = 'right';
+  let right = 'SCORE ' + score;
+  if (state === 'play' || state === 'dying' || state === 'over') right = `⏱ ${playT.toFixed(1)}s   ` + right;
+  ctx.fillText(right, W - L.x - 4 * S, y);
+}
+
+function drawBottomHud() {
+  const y = H - 33 * S;
+  // ammo
+  const bw = 10 * S, bhh = 26 * S;
+  for (let i = 0; i < 6; i++) {
+    const x = L.x + 6 * S + i * (bw + 7 * S);
+    ctx.globalAlpha = i < ammo && !reloading ? 1 : 0.2;
+    ctx.fillStyle = '#c98a1b';
+    rr(x, y - bhh / 2 + bw * 0.6, bw, bhh - bw * 0.6, 2 * S); ctx.fill();
+    ctx.fillStyle = '#8c8f99';
+    ctx.beginPath(); ctx.moveTo(x, y - bhh / 2 + bw * 0.7); ctx.quadraticCurveTo(x + bw / 2, y - bhh / 2 - bw * 0.5, x + bw, y - bhh / 2 + bw * 0.7); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  if (reloading) {
+    ctx.font = `800 ${Math.max(11, 14 * S)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = Math.sin(performance.now() / 80) > 0 ? '#e2381b' : '#1f2430';
+    ctx.fillText('RELOADING…', L.x + 6 * S + 6 * (bw + 7 * S) + 6 * S, y);
+  }
+  // Friday's health
+  if (F && state !== 'title') {
+    const bwid = Math.min(260 * S, W * 0.34), bh = 14 * S, bx = W - L.x - bwid - 4 * S, by = y - bh / 2 + 6 * S;
+    ctx.font = `800 ${Math.max(9, 11 * S)}px ${FONT}`; ctx.fillStyle = '#5b6375'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+    ctx.fillText("FRIDAY'S WILL TO LIVE", bx, by - 3 * S);
+    rr(bx, by, bwid, bh, bh / 2); ctx.fillStyle = '#d5dae3'; ctx.fill();
+    const r = clamp(F.hp / F.maxHp, 0, 1), rs = clamp(F.hpShown / F.maxHp, 0, 1);
+    if (rs > r) { rr(bx, by, Math.max(bh, bwid * rs), bh, bh / 2); ctx.fillStyle = '#fff3a3'; ctx.fill(); }
+    if (r > 0) {
+      rr(bx, by, Math.max(bh, bwid * r), bh, bh / 2);
+      ctx.fillStyle = r > 0.6 ? '#22b07d' : r > 0.3 ? '#f5a623' : '#e2381b'; ctx.fill();
+    }
+    rr(bx, by, bwid, bh, bh / 2); ctx.strokeStyle = '#1f2430'; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+  if (W > 760) {
+    ctx.font = `600 ${12 * S}px ${FONT}`; ctx.fillStyle = '#8a93a6'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(`Click to shoot · 🎯 Bullseye = big damage · R to reload · M to ${muted ? 'unmute' : 'mute'}`, W / 2, y + 4 * S);
+  }
+}
+
+function panel(w, h) {
+  const x = W / 2 - w / 2, y = H / 2 - h / 2;
+  ctx.fillStyle = 'rgba(20,22,35,0.5)'; ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  ctx.translate(W / 2, H / 2); ctx.rotate(-0.015); ctx.translate(-W / 2, -H / 2);
+  ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 24 * S; ctx.shadowOffsetY = 8 * S;
+  rr(x, y, w, h, 16 * S); ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.lineWidth = 3 * S; ctx.strokeStyle = '#1b1620'; ctx.stroke();
+  return { x, y };
+}
+function bigTitle(text, y, maxW, color) {
+  const fs = Math.min(46 * S, maxW / (text.length * 0.58));
+  ctx.font = `900 ${fs}px ${COMIC}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 6 * S; ctx.strokeStyle = '#1b1620'; ctx.strokeText(text, W / 2, y);
+  ctx.fillStyle = color; ctx.fillText(text, W / 2, y);
+  return fs;
+}
+function drawTitle() {
+  const w = Math.min(580 * S, W - 32), h = Math.min(300 * S, H - 40);
+  const { y } = panel(w, h);
+  bigTitle('FRIDAY FIGHTS BACK', y + 52 * S, w - 40 * S, FRI.c);
+  ctx.fillStyle = '#1f2430'; ctx.font = `700 ${Math.max(13, 17 * S)}px ${FONT}`;
+  wrapText("It's your week. Shoot holes in it.", W / 2, y + 100 * S, w - 40 * S, 22 * S, 2);
+  ctx.fillStyle = '#5b6375'; ctx.font = `500 ${Math.max(12, 15 * S)}px ${FONT}`;
+  wrapText('Cancel meetings for points. But Friday… Friday has other plans.', W / 2, y + 132 * S, w - 50 * S, 20 * S, 2);
+  ctx.fillStyle = '#e2381b'; ctx.font = `700 ${Math.max(12, 15 * S)}px ${FONT}`;
+  wrapText("🎯 Hit the bullseye on Friday's belly for massive damage.", W / 2, y + 182 * S, w - 50 * S, 20 * S, 2);
+  ctx.globalAlpha = 0.55 + 0.45 * Math.sin(performance.now() / 250);
+  ctx.fillStyle = '#e2381b'; ctx.font = `800 ${Math.max(14, 19 * S)}px ${FONT}`;
+  ctx.fillText('🔫  Click to start', W / 2, y + h - 34 * S);
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+function drawOver() {
+  const w = Math.min(580 * S, W - 32), h = Math.min(370 * S, H - 40);
+  const { y } = panel(w, h);
+  bigTitle('FRIDAY HAS BEEN CANCELLED', y + 50 * S, w - 40 * S, '#ffe14d');
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#5b6375'; ctx.font = `600 ${Math.max(12, 15 * S)}px ${FONT}`;
+  ctx.fillText("Congrats, it's now a 4-day week. Of meetings.", W / 2, y + 92 * S);
+  const acc = shots ? Math.round(hits / shots * 100) : 0;
+  const rows = [
+    ['Time', playT.toFixed(1) + 's'],
+    ['Shots fired', shots],
+    ['Accuracy', acc + '%'],
+    ['Bullseyes', bulls],
+    ['Meetings cancelled', cancels + ' / 16'],
+    ['Speed bonus', '+' + F.bonus],
+    ['Score', score],
+  ];
+  const fs = Math.max(12, 15 * S), lh = fs * 1.55, top = y + 122 * S;
+  rows.forEach(([k, v], i) => {
+    const last = i === rows.length - 1;
+    ctx.font = `${last ? 900 : 600} ${last ? fs * 1.2 : fs}px ${FONT}`;
+    ctx.fillStyle = last ? '#1b1620' : '#3a4152';
+    ctx.textAlign = 'right'; ctx.fillText(k, W / 2 - 10 * S, top + i * lh);
+    ctx.textAlign = 'left'; ctx.fillText(String(v), W / 2 + 10 * S, top + i * lh);
+  });
+  const rating = playT < 20 ? 'Rating: Ruthless Middle Manager 💼' : playT < 40 ? 'Rating: Mildly Effective Scheduler 📋' : "Rating: Friday could've done this all day 🏖️";
+  ctx.textAlign = 'center'; ctx.font = `700 ${fs}px ${FONT}`; ctx.fillStyle = '#7a5cff';
+  ctx.fillText(rating, W / 2, top + rows.length * lh + 4 * S);
+  if (stateT > 0.8) {
+    ctx.globalAlpha = 0.55 + 0.45 * Math.sin(performance.now() / 250);
+    ctx.fillStyle = '#e2381b'; ctx.font = `800 ${Math.max(14, 18 * S)}px ${FONT}`;
+    ctx.fillText('🔫  Click to ruin another week', W / 2, y + h - 26 * S);
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+function drawCrosshair() {
+  const x = mx, y = my - recoil * 10 * S, r = 16 * S;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const [col, lw] of [['rgba(255,255,255,0.9)', 5 * S], ['#e2381b', 2.2 * S]]) {
+    ctx.strokeStyle = col; ctx.lineWidth = lw;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - r * 1.6, y); ctx.lineTo(x - r * 0.45, y);
+    ctx.moveTo(x + r * 0.45, y); ctx.lineTo(x + r * 1.6, y);
+    ctx.moveTo(x, y - r * 1.6); ctx.lineTo(x, y - r * 0.45);
+    ctx.moveTo(x, y + r * 0.45); ctx.lineTo(x, y + r * 1.6);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#e2381b'; ctx.beginPath(); ctx.arc(x, y, 2 * S, 0, 7); ctx.fill();
+  ctx.restore();
+}
+
+/* ---------- main loop ---------- */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  let dtw = dt;
+  if (hitStop > 0) { hitStop -= dt; dtw = dt * 0.12; }
+  update(dtw);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = '#e6eaf0'; ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  if (shake > 0.3) ctx.translate(rand(-1, 1) * shake, rand(-1, 1) * shake);
+  drawTopBar();
+  drawCalendar();
+  for (const h of holes) drawHole(h.fx * W, h.fy * H, h, 8 * S);
+  for (const st of stains) drawSplat(st);
+  if (F) { drawFriday(F); }
+  drawFx();
+  if (F) drawBubble(F);
+  ctx.restore();
+  drawBottomHud();
+  if (state === 'title') drawTitle();
+  if (state === 'over') drawOver();
+  drawCrosshair();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
